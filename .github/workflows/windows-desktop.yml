@@ -62,3 +62,75 @@ jobs:
           name: preset-outputs
           path: out/presets
           retention-days: 7
+
+  bmx-mxf:
+    name: bmx against the two MXF camera samples
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show the toolchain we get for free
+        shell: pwsh
+        run: |
+          cmake --version
+          (Get-Command vcpkg).Source
+          $env:VCPKG_INSTALLATION_ROOT
+
+      - name: vcpkg install uriparser
+        shell: pwsh
+        run: |
+          vcpkg install uriparser:x64-windows
+          vcpkg list
+
+      - name: Configure bmx (tests and tools off)
+        shell: pwsh
+        run: |
+          cmake -S third_party/bmx -B build/bmx -G "Visual Studio 17 2022" -A x64 `
+            -DBMX_BUILD_TESTING=OFF -DBMX_BUILD_TOOLS=OFF -DBMX_BUILD_APPS=ON
+
+      - name: Build mxf2raw and raw2bmx
+        shell: pwsh
+        run: |
+          cmake --build build/bmx --config Release --target mxf2raw raw2bmx
+          Get-ChildItem -Recurse build -Filter mxf2raw.exe | Select-Object FullName
+          Get-ChildItem -Recurse build -Filter raw2bmx.exe | Select-Object FullName
+
+      - name: bmx version it built from
+        shell: pwsh
+        run: |
+          $bin = (Get-ChildItem -Recurse build -Filter mxf2raw.exe | Select-Object -First 1).DirectoryName
+          $env:PATH = "$bin;$env:PATH"
+          Write-Host "binary: $bin"
+          mxf2raw --version
+          raw2bmx --version
+
+      - name: Read both camera samples
+        shell: pwsh
+        run: |
+          $bin = (Get-ChildItem -Recurse build -Filter mxf2raw.exe | Select-Object -First 1).DirectoryName
+          $env:PATH = "$bin;$env:PATH"
+          foreach ($f in @('fixtures/camera/C0023S01.mxf', 'fixtures/camera/MXFa003a_cgop.mxf')) {
+            Write-Host "===== mxf2raw --info $f"
+            mxf2raw --info --info-format text --log-level 1 $f
+            if ($LASTEXITCODE -ne 0) { Write-Host "mxf2raw exited $LASTEXITCODE on $f"; exit 1 }
+          }
+
+      - name: Write an OP1a from one sample's essence and read it back
+        shell: pwsh
+        run: |
+          $bin = (Get-ChildItem -Recurse build -Filter mxf2raw.exe | Select-Object -First 1).DirectoryName
+          $env:PATH = "$bin;$env:PATH"
+          New-Item -ItemType Directory -Force -Path out/ess, out/mxf | Out-Null
+          mxf2raw --ess-out out/ess fixtures/camera/MXFa003a_cgop.mxf
+          if ($LASTEXITCODE -ne 0) { Write-Host "essence extraction exited $LASTEXITCODE"; exit 1 }
+          Write-Host "===== extracted essence"
+          Get-ChildItem out/ess | Format-Table Name, Length
+          $v = Get-ChildItem out/ess | Where-Object { $_.Name -match '\.(m2v|mpv|m4v|mpeg2)$' } | Select-Object -First 1
+          if (-not $v) { Write-Host "no video essence file was extracted"; exit 1 }
+          Write-Host "===== raw2bmx from $($v.Name)"
+          raw2bmx -o out/mxf/op1a.mxf --mpeg2lg $v.FullName
+          if ($LASTEXITCODE -ne 0) { Write-Host "raw2bmx exited $LASTEXITCODE"; exit 1 }
+          Write-Host "===== mxf2raw --info out/mxf/op1a.mxf"
+          mxf2raw --info --info-format text --log-level 1 out/mxf/op1a.mxf
+          if ($LASTEXITCODE -ne 0) { Write-Host "reading the OP1a back exited $LASTEXITCODE"; exit 1 }

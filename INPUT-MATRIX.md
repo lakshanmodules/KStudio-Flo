@@ -15,6 +15,12 @@ Probe date: 18 Dec 2026. Box: Linux, ffmpeg 8.1.3.
 | Generic containers (15 formats) | mp4, mov, mkv, webm, m4v, ts, mts, m2ts, avi, wmv, flv, mpg/mpeg, vob, 3gp | generated from the project fixture with ffmpeg (allowed: these are not camera mxf/dv) | h264/aac, prores/pcm, vp9/opus, mpeg4/mp3, wmv2/wmav2, flv1/mp3, mpeg2video/mp2 | all read and decoded clean |
 | Image sequences and stills | png sequence (150 frames), jpg, png | written by the pipeline itself | png, mjpeg | read and decoded clean |
 
+## Constraints
+
+| Constraint | Detail |
+| --- | --- |
+| MXF wrap of MPEG-2 Long GOP (raw2bmx, bmx 1.6.0) | accepted vertical sizes only: 576i, 720p, 1080i, 1080p; a 480-line essence is refused with "Unexpected MPEG-2 Long GOP vertical size 480" |
+
 ## By camera family: what is proven, and what each one still needs
 
 | Family | Formats he named | Status | What is needed to prove it |

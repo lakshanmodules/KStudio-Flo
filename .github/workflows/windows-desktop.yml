@@ -15,6 +15,11 @@ on:
         description: 'Survey every MXF file on samples.ffmpeg.org (downloads up to a few hundred MB; never runs on a push)'
         type: boolean
         default: false
+      survey_targets:
+        description: 'Optional comma-separated file names under /MXF/ to read in this order instead of the whole archive, e.g. 085FV4BR.MXF,LibDem10secClip.mxf'
+        type: string
+        required: false
+        default: ''
 
 jobs:
   build-and-prove:
@@ -217,13 +222,12 @@ jobs:
           # the step with $LASTEXITCODE. Exit 0 explicitly so a passing assertion is not reported red.
           exit 0
 
-      - name: Write an OP1a from one sample's essence and read it back
+      - name: Write an OP1a from a 576-line essence, read it back, and assert the 480-line refusal
         # Runs even if the fixtures above could not be read, so the OP1a evidence is not held
         # hostage by a fixture problem. The job still reports red from the step that failed.
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
-          # mxf2raw and raw2bmx are built into different app directories, so both are put on PATH.
           $bins = @()
           foreach ($exe in @('mxf2raw.exe', 'raw2bmx.exe')) {
             $d = (Get-ChildItem -Recurse build -Filter $exe | Select-Object -First 1).DirectoryName
@@ -232,22 +236,60 @@ jobs:
           }
           $bins = $bins | Select-Object -Unique
           $env:PATH = ($bins -join ';') + ";$env:PATH"
-          Write-Host "binaries in: $($bins -join '; ')"
-          New-Item -ItemType Directory -Force -Path out/ess, out/mxf | Out-Null
-          # --ess-out takes a filename prefix, not a directory: bmx appends the essence type's own
-          # extension to it. The prefix is therefore inside out/ess.
-          mxf2raw --ess-out out/ess/ess fixtures/mxf/MXFa003a_cgop.mxf
+          New-Item -ItemType Directory -Force -Path out/ess, out/mxf, out/ess480 | Out-Null
+          $failed = @()
+
+          # Positive: bmx writes an OP1a from a 576-line MPEG-2 Long GOP essence and reads it back.
+          # The sample is freeMXF.org "mxfwrap file wrapper" output, not a camera file. What this
+          # proves is bmx's writer and reader, not the sample's provenance.
+          $src = 'fixtures/mxf/freeMXF-mxf1.mxf'
+          Write-Host "===== positive: mxf2raw --ess-out from $src"
+          mxf2raw --ess-out out/ess/ess $src
           if ($LASTEXITCODE -ne 0) { Write-Host "essence extraction exited $LASTEXITCODE"; exit 1 }
-          Write-Host "===== extracted essence"
-          Get-ChildItem out/ess -Recurse | Format-Table FullName, Length
+          Get-ChildItem out/ess -Recurse -File | Format-Table FullName, Length
           $v = Get-ChildItem out/ess -Recurse -File | Sort-Object Length -Descending | Select-Object -First 1
           if (-not $v) { Write-Host "no essence file was extracted"; exit 1 }
-          Write-Host "===== raw2bmx from $($v.Name)"
-          raw2bmx -o out/mxf/op1a.mxf --mpeg2lg $v.FullName
-          if ($LASTEXITCODE -ne 0) { Write-Host "raw2bmx exited $LASTEXITCODE"; exit 1 }
-          Write-Host "===== mxf2raw --info out/mxf/op1a.mxf"
-          mxf2raw --info --info-format text --log-level 1 out/mxf/op1a.mxf
-          if ($LASTEXITCODE -ne 0) { Write-Host "reading the OP1a back exited $LASTEXITCODE"; exit 1 }
+          Write-Host "===== positive: raw2bmx -o out/mxf/op1a.mxf --mpeg2lg_mp_ml_576i $($v.Name)"
+          raw2bmx -o out/mxf/op1a.mxf --mpeg2lg_mp_ml_576i $v.FullName
+          if ($LASTEXITCODE -ne 0) { Write-Host "raw2bmx exited $LASTEXITCODE"; $failed += "raw2bmx write from 576-line essence" }
+          else {
+            Write-Host "===== positive: mxf2raw --info on the written OP1a"
+            mxf2raw --info --info-format text --log-level 1 out/mxf/op1a.mxf
+            if ($LASTEXITCODE -ne 0) { Write-Host "reading the OP1a back exited $LASTEXITCODE"; $failed += "read back of out/mxf/op1a.mxf" }
+            Write-Host "===== positive: mxf2raw --info on the source, for the side-by-side"
+            mxf2raw --info --info-format text --log-level 1 $src
+          }
+
+          # Negative, asserted: raw2bmx has no 480-line MPEG-2 Long GOP input. Its accepted raw
+          # MPEG-2 inputs are 576i, 720p, 1080i and 1080p. It must refuse a 480-line essence with
+          # this message; the check fails if it ever accepts one or refuses for another reason.
+          $n480 = 'fixtures/mxf/MXFa003a_cgop.mxf'
+          Write-Host "===== negative: 480-line essence from $n480 must be refused by raw2bmx"
+          mxf2raw --ess-out out/ess480/ess $n480
+          if ($LASTEXITCODE -ne 0) { Write-Host "extracting the 480-line essence exited $LASTEXITCODE"; $failed += "480-line essence extraction" }
+          else {
+            $v480 = Get-ChildItem out/ess480 -Recurse -File | Sort-Object Length -Descending | Select-Object -First 1
+            if (-not $v480) { Write-Host "no 480-line essence was extracted"; $failed += "480-line essence missing" }
+            else {
+              $out480 = (& raw2bmx -o out/mxf/op1a480.mxf --mpeg2lg_mp_ml_576i $v480.FullName 2>&1 | Out-String)
+              $code480 = $LASTEXITCODE
+              Write-Host $out480
+              Write-Host "exit code: $code480"
+              if ($code480 -eq 0) {
+                Write-Host "NEGATIVE CASE FAILED: raw2bmx accepted a 480-line MPEG-2 Long GOP essence"
+                $failed += "480-line MPEG-2 accepted by raw2bmx"
+              } elseif ($out480 -notmatch 'Unexpected MPEG-2 Long GOP vertical size 480') {
+                Write-Host "NEGATIVE CASE FAILED: refused, but not with the 480-line message"
+                $failed += "480-line MPEG-2 refused without the expected message"
+              } else {
+                Write-Host "negative case passed: refused with 'Unexpected MPEG-2 Long GOP vertical size 480'"
+              }
+            }
+          }
+
+          if ($failed.Count -gt 0) { Write-Host "FAILED: $($failed -join '; ')"; exit 1 }
+          Write-Host "OP1a round trip passed and the 480-line refusal is asserted"
+          exit 0
 
   # On demand only (workflow_dispatch with survey=true). Never on a push: it downloads from
   # samples.ffmpeg.org and would slow every run for a question that is asked once.
@@ -283,7 +325,7 @@ jobs:
           cmake --build build/bmx --config Release --target mxf2raw
           if ($LASTEXITCODE -ne 0) { Write-Host "build exited $LASTEXITCODE"; exit 1 }
 
-      - name: Survey samples.ffmpeg.org/MXF (smallest first, stop after three that open)
+      - name: Survey samples.ffmpeg.org/MXF
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
@@ -292,69 +334,85 @@ jobs:
           $env:PATH = "$bin;$env:PATH"
 
           $base = 'https://samples.ffmpeg.org/MXF/'
-          $queue = New-Object System.Collections.Queue
-          $queue.Enqueue('')
-          $seen = @{}
+          # Camera and deck makers, used only to stop early once a file names its originator.
+          $makers = @('sony', 'panasonic', 'canon', 'arri', 'red digital', 'jvc', 'ikegami', 'hitachi',
+                      'blackmagic', 'grass valley', 'thomson', 'quantel', 'avid', 'dolby', 'for-a',
+                      'evs', 'rohde', 'dvs', 'codex', 'aja', 'atomos', 'cinedeck')
+
+          $targets = "${{ inputs.survey_targets }}"
           $urls = @()
-          while ($queue.Count -gt 0) {
-            $d = $queue.Dequeue()
-            if ($seen.ContainsKey($d)) { continue }
-            $seen[$d] = $true
-            if (($d -split '/').Count -gt 4) { continue }
-            $url = $base + $d
-            try { $html = (Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 60).Content }
-            catch { Write-Host "index fetch failed: $url ($_)"; continue }
-            foreach ($m in [regex]::Matches($html, 'href="([^"]+)"')) {
-              $h = $m.Groups[1].Value
-              if ($h -match '^\?' -or $h -match '^\.\.') { continue }
-              if ($h -match '(?i)\.mxf$') { $urls += ($url + $h) }
-              elseif ($h -match '/$' -and $h -notmatch '^/') {
-                $nd = $d + $h
-                if (-not $seen.ContainsKey($nd)) { $queue.Enqueue($nd) }
+          if ($targets.Trim()) {
+            foreach ($t in ($targets -split ',')) {
+              $n = $t.Trim()
+              if (-not $n) { continue }
+              $hit = $null
+              foreach ($d in @('', 'freemxf/', 'issue2160/', 'DolbyE/', 'DolbyE/DNXHD-DOLBYE-MXF-OMNEON/')) {
+                $cand = $base + $d + $n
+                $h = & curl.exe -sSI --max-time 60 $cand 2>$null
+                if (($h -join "`n") -match 'HTTP/[0-9.]+ 200') { $hit = $cand; break }
+              }
+              if ($hit) { $urls += $hit } else { Write-Host "not found on the server: $n" }
+            }
+            Write-Host "explicit targets: $($urls.Count)"
+          } else {
+            $queue = New-Object System.Collections.Queue
+            $queue.Enqueue('')
+            $seen = @{}
+            while ($queue.Count -gt 0) {
+              $d = $queue.Dequeue()
+              if ($seen.ContainsKey($d)) { continue }
+              $seen[$d] = $true
+              if (($d -split '/').Count -gt 4) { continue }
+              $url = $base + $d
+              try { $html = (Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 60).Content }
+              catch { Write-Host "index fetch failed: $url ($_)"; continue }
+              foreach ($m in [regex]::Matches($html, 'href="([^"]+)"')) {
+                $h = $m.Groups[1].Value
+                if ($h -match '^\?' -or $h -match '^\.\.') { continue }
+                if ($h -match '(?i)\.mxf$') { $urls += ($url + $h) }
+                elseif ($h -match '/$' -and $h -notmatch '^/') {
+                  $nd = $d + $h
+                  if (-not $seen.ContainsKey($nd)) { $queue.Enqueue($nd) }
+                }
               }
             }
+            $urls = $urls | Select-Object -Unique
+            Write-Host "archive candidates: $($urls.Count)"
           }
-          $urls = $urls | Select-Object -Unique
-          Write-Host "candidates: $($urls.Count)"
 
-          # Sizes first, so the big files are only touched if nothing smaller opens.
-          $cand = @()
+          $opened = @()
+          $stopped = $false
           foreach ($u in $urls) {
-            $len = -1
-            $h = & curl.exe -sSI --max-time 60 $u 2>$null
-            foreach ($line in $h) { if ($line -match '^content-length:\s*(\d+)') { $len = [int64]$Matches[1] } }
-            $cand += [pscustomobject]@{ Url = $u; Name = ($u -split '/')[-1]; Bytes = $len }
-          }
-          $cand = $cand | Sort-Object Bytes
-          foreach ($c in $cand) { Write-Host ("  {0,12}  {1}" -f $c.Bytes, $c.Name) }
-
-          $clean = @()
-          $limit = 3
-          foreach ($pass in @('small', 'large')) {
-            foreach ($c in $cand) {
-              if ($clean.Count -ge $limit) { break }
-              $big = ($c.Bytes -gt 62914560)
-              if ($pass -eq 'small' -and $big) { continue }
-              if ($pass -eq 'large' -and -not $big) { continue }
-              $dest = Join-Path $env:RUNNER_TEMP $c.Name
-              Write-Host "===== downloading $($c.Name) ($($c.Bytes) bytes)"
-              curl.exe -sS -L --retry 2 --max-time 900 -o "$dest" "$($c.Url)"
-              if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dest)) {
-                Write-Host "download failed for $($c.Url) (curl exit $LASTEXITCODE)"
-                continue
-              }
-              $out = (& mxf2raw --info --info-format text --log-level 1 $dest 2>&1 | Out-String)
-              $code = $LASTEXITCODE
-              Write-Host "===== $($c.Name): exit code $code"
-              if ($code -eq 0) {
-                $clean += $c.Name
-                $out -split "`r?`n" | Select-String -Pattern 'company_name|product_name|product_version|platform|edit_rate|duration|essence_type|ec_label|stored_width|stored_height|audio|Track #' | ForEach-Object { Write-Host "  $_" }
-                if ($out -notmatch 'company_name') { Write-Host "  no company_name in this file's metadata" }
-                if ($out -notmatch 'product_name') { Write-Host "  no product_name in this file's metadata" }
-              } else {
-                $out -split "`r?`n" | Select-String -Pattern 'ERROR|Warning' | Select-Object -First 8 | ForEach-Object { Write-Host "  $_" }
-              }
-              Remove-Item $dest -Force -ErrorAction SilentlyContinue
+            $name = ($u -split '/')[-1]
+            $dest = Join-Path $env:RUNNER_TEMP $name
+            Write-Host "===== downloading $u"
+            curl.exe -sS -L --retry 2 --max-time 900 -o "$dest" "$u"
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dest)) {
+              Write-Host "download failed for $u (curl exit $LASTEXITCODE)"
+              continue
             }
+            $out = (& mxf2raw --info --info-format text --log-level 1 $dest 2>&1 | Out-String)
+            $code = $LASTEXITCODE
+            Write-Host "===== $name ($((Get-Item $dest).Length) bytes): exit code $code"
+            if ($code -eq 0) {
+              $opened += $name
+              $out -split "`r?`n" | Select-String -Pattern 'company_name|product_name|product_version|platform|edit_rate|duration|essence_type|ec_label|stored_width|stored_height|Track #' | ForEach-Object { Write-Host "  $_" }
+              if ($out -notmatch 'company_name') { Write-Host "  no company_name in this file's metadata" }
+              if ($out -notmatch 'product_name') { Write-Host "  no product_name in this file's metadata" }
+              $meta = ($out -split "`r?`n" | Select-String -Pattern 'company_name|product_name') -join ' '
+              foreach ($mk in $makers) {
+                if ($meta -match [regex]::Escape($mk)) {
+                  Write-Host "STOPPING: metadata names $mk, a camera or deck maker"
+                  $stopped = $true
+                  break
+                }
+              }
+            } else {
+              $out -split "`r?`n" | Select-String -Pattern 'ERROR|Warning' | Select-Object -First 8 | ForEach-Object { Write-Host "  $_" }
+            }
+            Remove-Item $dest -Force -ErrorAction SilentlyContinue
+            if ($stopped) { break }
           }
-          Write-Host "opened cleanly: $($clean -join ', ')"
+          Write-Host "opened cleanly: $($opened -join ', ')"
+          if (-not $stopped) { Write-Host "no file named a camera or deck maker" }
+

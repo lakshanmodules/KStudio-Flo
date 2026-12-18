@@ -1,6 +1,7 @@
 # sample provenance
 MXFa003a_cgop.mxf|https://samples.ffmpeg.org/MXF/MXFa003a_cgop.mxf|mpeg2video 720x480 29.97 + none|decodes clean
 C0023S01.mxf|https://samples.ffmpeg.org/MXF/C0023S01.mxf|mpeg4 352x288 25 + 4x pcm_alaw|decode warns slice end, partial sample
+freeMXF-mxf1.mxf|https://samples.ffmpeg.org/MXF/freemxf/freeMXF-mxf1.mxf|mpeg2video 720x576 25 + 4x pcm_s16le (per mxf2raw: edit_rate 25/1, 266 frames, one picture track)|opens cleanly; company_name freeMXF.org, product_name 'mxfwrap file wrapper' - tool output, not camera-originated
 
 # Neither file above is camera-originated, and neither may be described as a camera sample.
 # MXFa003a_cgop.mxf is Snell & Wilcox "MXF Desktop - MXF Wrap Wizard" output (company_name and

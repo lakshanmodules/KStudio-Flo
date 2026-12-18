@@ -297,6 +297,10 @@ jobs:
         # The positive case that matches what this product actually meets: a post-production OP1a
         # written by Avid Media Composer, VC-3 1080i. Not camera-originated, and labelled as such.
         # Downloaded at run time rather than committed: 110,232,161 bytes is over GitHub's file limit.
+        #
+        # This step asserts the round trip, it does not just check exit codes. The clip edit rate and
+        # duration must survive: a write that silently changes 30000/1001 to 25/1 is a defect, and the
+        # step goes red for it rather than passing on "nothing crashed".
         if: ${{ !cancelled() }}
         shell: pwsh
         run: |
@@ -311,13 +315,19 @@ jobs:
           New-Item -ItemType Directory -Force -Path out/avid, out/mxf | Out-Null
           $failed = @()
 
+          function Get-InfoField([string]$text, [string]$name) {
+            $m = [regex]::Match($text, "(?m)^\s*" + [regex]::Escape($name) + "\s*:\s*(.+?)\s*$")
+            if ($m.Success) { return $m.Groups[1].Value.Trim() } else { return $null }
+          }
+
           $avid = Join-Path $env:RUNNER_TEMP 'PW0805A0V01.4C5B5636.EFA330.mxf'
           curl.exe -sS -L --retry 2 --max-time 900 -o "$avid" 'https://samples.ffmpeg.org/MXF/issue2160/PW0805A0V01.4C5B5636.EFA330.mxf'
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $avid)) { Write-Host "download failed (curl exit $LASTEXITCODE)"; exit 1 }
           Write-Host "downloaded $avid ($((Get-Item $avid).Length) bytes)"
 
           Write-Host "===== Avid: mxf2raw --info on the source OP1a"
-          mxf2raw --info --info-format text --log-level 1 $avid
+          $srcInfo = (& mxf2raw --info --info-format text --log-level 1 $avid 2>&1 | Out-String)
+          Write-Host $srcInfo
           if ($LASTEXITCODE -ne 0) { Write-Host "reading the Avid OP1a exited $LASTEXITCODE"; $failed += "read of the Avid OP1a" }
           else {
             Write-Host "===== Avid: mxf2raw --ess-out"
@@ -333,14 +343,33 @@ jobs:
                 if ($LASTEXITCODE -ne 0) { Write-Host "raw2bmx exited $LASTEXITCODE"; $failed += "raw2bmx write from the Avid essence" }
                 else {
                   Write-Host "===== Avid: mxf2raw --info on the OP1a written back"
-                  mxf2raw --info --info-format text --log-level 1 out/mxf/avid-op1a.mxf
+                  $rbInfo = (& mxf2raw --info --info-format text --log-level 1 out/mxf/avid-op1a.mxf 2>&1 | Out-String)
+                  Write-Host $rbInfo
                   if ($LASTEXITCODE -ne 0) { Write-Host "reading the written Avid OP1a exited $LASTEXITCODE"; $failed += "read back of out/mxf/avid-op1a.mxf" }
+                  else {
+                    $srcRate = Get-InfoField $srcInfo 'edit_rate'
+                    $srcDur  = Get-InfoField $srcInfo 'duration'
+                    $rbRate  = Get-InfoField $rbInfo  'edit_rate'
+                    $rbDur   = Get-InfoField $rbInfo  'duration'
+                    Write-Host "===== Avid: round trip, field by field"
+                    Write-Host "  source   edit_rate=$srcRate  duration=$srcDur"
+                    Write-Host "  readback edit_rate=$rbRate  duration=$rbDur"
+                    if (-not $srcRate -or -not $rbRate) { Write-Host "could not read an edit rate from one side"; $failed += "edit rate not readable" }
+                    elseif ($srcRate -ne $rbRate) {
+                      Write-Host "ROUND TRIP FAILED: edit rate changed from $srcRate to $rbRate"
+                      $failed += "edit rate $srcRate -> $rbRate"
+                    }
+                    if ($srcDur -and $rbDur -and $srcDur -ne $rbDur) {
+                      Write-Host "ROUND TRIP FAILED: duration changed from $srcDur to $rbDur"
+                      $failed += "duration $srcDur -> $rbDur"
+                    }
+                  }
                 }
               }
             }
           }
           if ($failed.Count -gt 0) { Write-Host "FAILED: $($failed -join '; ')"; exit 1 }
-          Write-Host "Avid OP1a read, its essence written back as a new OP1a, and that read back"
+          Write-Host "Avid OP1a round trip preserved the edit rate and the duration"
           exit 0
 
   # On demand only (workflow_dispatch with survey=true). Never on a push: it downloads from

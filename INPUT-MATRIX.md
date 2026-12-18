@@ -20,6 +20,7 @@ Probe date: 18 Dec 2026. Box: Linux, ffmpeg 8.1.3.
 | Constraint | Detail |
 | --- | --- |
 | No camera-originated MXF was found in the free sample archives (samples.ffmpeg.org/MXF: mxfwrap output, Snell & Wilcox Wrap Wizard, Avid Media Composer, and two defective files); the MXF proof rests on real post-production files, not a camera card |
+| dnxhd_145_decode_error.mxf (samples.ffmpeg.org/MXF/issue2160) is not an MXF file at all despite the name: mxf2raw refuses it with MXF_RESULT_INVALID_FILE, no header partition |
 | MXF wrap of MPEG-2 Long GOP (raw2bmx, bmx 1.6.0) | accepted vertical sizes only: 576i, 720p, 1080i, 1080p; a 480-line essence is refused with "Unexpected MPEG-2 Long GOP vertical size 480" |
 
 ## By camera family: what is proven, and what each one still needs

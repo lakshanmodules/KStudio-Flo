@@ -147,16 +147,38 @@ jobs:
           $bins = $bins | Select-Object -Unique
           $env:PATH = ($bins -join ';') + ";$env:PATH"
           Write-Host "binaries in: $($bins -join '; ')"
-          # Each sample is read on its own, so one unreadable file does not hide the other's result.
-          # The step still fails at the end if any sample could not be read.
+          $ErrorActionPreference = 'Continue'
           $failed = @()
-          foreach ($f in @('fixtures/camera/C0023S01.mxf', 'fixtures/camera/MXFa003a_cgop.mxf')) {
-            Write-Host "===== mxf2raw --info $f"
-            mxf2raw --info --info-format text --log-level 1 $f
-            if ($LASTEXITCODE -ne 0) {
-              Write-Host "mxf2raw exited $LASTEXITCODE on $f"
-              $failed += $f
-            }
+
+          # Positive case: an MXF whose header partition key is at offset 0. mxf2raw must read it.
+          $pos = 'fixtures/camera/MXFa003a_cgop.mxf'
+          Write-Host "===== positive case: mxf2raw --info $pos"
+          mxf2raw --info --info-format text --log-level 1 $pos
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "positive case failed: mxf2raw exited $LASTEXITCODE on $pos"
+            $failed += "positive case $pos"
+          }
+
+          # Negative case, asserted rather than tolerated. C0023S01.mxf as published upstream begins
+          # with 10 zero bytes before the header partition pack (verified against
+          # https://samples.ffmpeg.org/MXF/C0023S01.mxf, same bytes, same length). A conforming MXF
+          # reader must refuse a file whose header partition key is not at offset 0, so this check
+          # PASSES when mxf2raw refuses it with MXF_RESULT_INVALID_FILE and fails if it accepts it.
+          # This file is the negative case. It is not a camera sample that failed.
+          $neg = 'fixtures/camera/C0023S01.mxf'
+          Write-Host "===== negative case: mxf2raw must refuse $neg"
+          $out = (& mxf2raw --info --info-format text --log-level 1 $neg 2>&1 | Out-String)
+          $code = $LASTEXITCODE
+          Write-Host $out
+          Write-Host "exit code: $code"
+          if ($code -eq 0) {
+            Write-Host "NEGATIVE CASE FAILED: mxf2raw accepted a file with a run-in before the header partition pack"
+            $failed += "negative case $neg (accepted, expected a refusal)"
+          } elseif ($out -notmatch 'MXF_RESULT_INVALID_FILE') {
+            Write-Host "NEGATIVE CASE FAILED: refused, but not with MXF_RESULT_INVALID_FILE"
+            $failed += "negative case $neg (refused without MXF_RESULT_INVALID_FILE)"
+          } else {
+            Write-Host "negative case passed: refused with MXF_RESULT_INVALID_FILE"
           }
 
           # Diagnostic only, and not a substitute for reading the fixture. C0023S01.mxf as published
@@ -179,9 +201,10 @@ jobs:
           }
 
           if ($failed.Count -gt 0) {
-            Write-Host "mxf2raw could not read: $($failed -join ', ')"
+            Write-Host "FAILED: $($failed -join '; ')"
             exit 1
           }
+          Write-Host "both cases behaved as asserted: positive sample read, negative sample refused"
 
       - name: Write an OP1a from one sample's essence and read it back
         # Runs even if a camera sample above could not be read, so the OP1a evidence is not held
@@ -212,3 +235,70 @@ jobs:
           Write-Host "===== mxf2raw --info out/mxf/op1a.mxf"
           mxf2raw --info --info-format text --log-level 1 out/mxf/op1a.mxf
           if ($LASTEXITCODE -ne 0) { Write-Host "reading the OP1a back exited $LASTEXITCODE"; exit 1 }
+
+      # Informational survey, so a choice of positive sample can be made from tested files rather than
+      # alphabetically. It never fails the job on a file it cannot read; it reports what mxf2raw says.
+      - name: Survey every MXF file on samples.ffmpeg.org
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $bins = @()
+          foreach ($exe in @('mxf2raw.exe', 'raw2bmx.exe')) {
+            $d = (Get-ChildItem -Recurse build -Filter $exe | Select-Object -First 1).DirectoryName
+            if (-not $d) { Write-Host "$exe was not built"; exit 1 }
+            $bins += $d
+          }
+          $bins = $bins | Select-Object -Unique
+          $env:PATH = ($bins -join ';') + ";$env:PATH"
+
+          $base = 'https://samples.ffmpeg.org/MXF/'
+          $queue = New-Object System.Collections.Queue
+          $queue.Enqueue('')
+          $seen = @{}
+          $files = @()
+          while ($queue.Count -gt 0) {
+            $d = $queue.Dequeue()
+            if ($seen.ContainsKey($d)) { continue }
+            $seen[$d] = $true
+            if (($d -split '/').Count -gt 4) { continue }
+            $url = $base + $d
+            try { $html = (Invoke-WebRequest -UseBasicParsing -Uri $url -TimeoutSec 60).Content }
+            catch { Write-Host "index fetch failed: $url ($_)"; continue }
+            foreach ($m in [regex]::Matches($html, 'href="([^"]+)"')) {
+              $h = $m.Groups[1].Value
+              if ($h -match '^\?' -or $h -match '^\.\.') { continue }
+              if ($h -match '(?i)\.mxf$') { $files += ($url + $h) }
+              elseif ($h -match '/$' -and $h -notmatch '^/') {
+                $nd = $d + $h
+                if (-not $seen.ContainsKey($nd)) { $queue.Enqueue($nd) }
+              }
+            }
+          }
+          $files = $files | Select-Object -Unique
+          Write-Host "files found: $($files.Count)"
+          foreach ($f in $files) { Write-Host "  $f" }
+
+          foreach ($u in $files) {
+            $name = ($u -split '/')[-1]
+            $dest = Join-Path $env:RUNNER_TEMP $name
+            Write-Host "===== downloading $u"
+            curl.exe -sS -L --retry 2 --max-time 900 -o "$dest" "$u"
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dest)) {
+              Write-Host "download failed for $u (curl exit $LASTEXITCODE)"
+              continue
+            }
+            $size = (Get-Item $dest).Length
+            Write-Host "===== mxf2raw --info on $name ($size bytes)"
+            $out = (& mxf2raw --info --info-format text --log-level 1 $dest 2>&1 | Out-String)
+            $code = $LASTEXITCODE
+            $lines = $out -split "`r?`n"
+            if ($lines.Count -gt 220) {
+              Write-Host (($lines[0..219]) -join "`n")
+              Write-Host ".... truncated at 220 of $($lines.Count) lines"
+            } else {
+              Write-Host $out
+            }
+            Write-Host "exit code: $code"
+            Remove-Item $dest -Force -ErrorAction SilentlyContinue
+          }

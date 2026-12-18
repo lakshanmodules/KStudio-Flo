@@ -1,0 +1,59 @@
+name: Bug report
+description: Something that should work does not, or a number we published is wrong.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The most useful thing you can give is the exact steps and what the
+        app printed, not a summary of it.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What did you do, and what did the app do instead of what it should?
+      placeholder: I chose ProRes 4444 on a 5 s clip and the file was 0 bytes.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+      placeholder: A MOV with prores_ks 4444, 12-bit 4:4:4:4, and the audio copied.
+    validations:
+      required: true
+  - type: dropdown
+    id: build
+    attributes:
+      label: Which build
+      options:
+        - Desktop runtime
+        - Browser
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS and version
+      placeholder: Windows 11 24H2, or macOS 15.2, or Chrome 159 on Ubuntu 24.04
+    validations:
+      required: true
+  - type: textarea
+    id: engine-gate
+    attributes:
+      label: What the engine gate says
+      description: The engine list the app shows, with any reason next to an engine that is absent.
+      render: text
+  - type: textarea
+    id: output
+    attributes:
+      label: The output, as printed
+      description: The error text, the ffprobe line, or the console output. Paste it, do not retype it.
+      render: text
+  - type: input
+    id: source
+    attributes:
+      label: The source file
+      description: Container, codec, resolution and duration are enough. Do not attach footage you would rather not share.
+      placeholder: MP4, H.264 + AAC, 1920x1080, 12 s

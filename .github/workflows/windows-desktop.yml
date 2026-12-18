@@ -1,0 +1,64 @@
+name: windows-desktop
+
+# Free tier only. Standard GitHub-hosted Windows runner, no larger runner, no paid add-on.
+# On a PUBLIC repository these minutes are free and do not draw the included allowance
+# (GitHub billing docs). On a PRIVATE repository Windows minutes bill at a 2x multiplier
+# against the 2,000 minutes/month included with GitHub Free (github.com/pricing).
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build-and-prove:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Show the Windows toolchain we get for free
+        shell: pwsh
+        run: |
+          node --version
+          (Get-Command ffmpeg -ErrorAction SilentlyContinue) | Select-Object Source
+          choco --version
+
+      - name: Install FFmpeg (free, LGPL/GPL build as shipped)
+        shell: pwsh
+        run: |
+          choco install ffmpeg -y --no-progress
+          ffmpeg -version
+          ffmpeg -hide_banner -encoders | Select-String -Pattern 'ffv1|prores|dnxhd|libx264|libx265'
+
+      - name: Install dependencies
+        shell: pwsh
+        run: npm ci --no-audit --no-fund
+
+      - name: Unit tests (engine gate, mount contract)
+        shell: pwsh
+        run: node harness/engines.test.mjs
+
+      - name: Build fixture on Windows
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path fixtures | Out-Null
+          ffmpeg -y -loop 1 -i fixtures/sample-frame.jpg -f lavfi -i "sine=frequency=440:duration=5" `
+            -filter_complex "[0:v]fps=30,scale=1200:675,crop=960:540:x='120+30*sin(7*t)':y='67+20*sin(11*t)',setsar=1[v]" `
+            -map "[v]" -map 1:a -t 5 -c:v libx264 -crf 16 -c:a aac -shortest fixtures/still-shake.mp4
+
+      - name: Preset proof on Windows (ffprobe assertions plus PSNR)
+        shell: pwsh
+        run: node harness/presets.test.mjs
+
+      - name: Keep the preset outputs as evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: preset-outputs
+          path: out/presets
+          retention-days: 7

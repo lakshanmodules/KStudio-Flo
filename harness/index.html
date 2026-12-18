@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>media-engine harness</title>
+  </head>
+  <body>
+    <p id="status">loading</p>
+    <script type="module">
+      import { stabilise } from '../src/core/stabilise.js';
+
+      async function save(name, blob) {
+        const res = await fetch('/__save/' + encodeURIComponent(name), {
+          method: 'POST',
+          body: blob,
+        });
+        if (!res.ok) throw new Error('save failed for ' + name);
+      }
+
+      window.runStabilise = async (src, opts) => {
+        const stages = [];
+        const r = await stabilise(src, { ...(opts || {}), onStage: (s) => stages.push(s) });
+        const written = [];
+        for (const f of r.files) {
+          await save(f.name, f.blob);
+          written.push({ name: f.name, bytes: f.blob.size, type: f.blob.type });
+        }
+        return { metrics: r.metrics, stages: stages.slice(-6), written };
+      };
+
+      window.harnessReady = true;
+      document.getElementById('status').textContent = 'ready';
+    </script>
+  </body>
+</html>

@@ -1,0 +1,43 @@
+name: Feature request
+description: A capability the engine should have, or one it should do better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Desktop is the product. The browser keeps preview, analysis, short clips, the image upscaler
+        and the engine gate. If a request needs a real encoder, a GPU, full-quality rotation solving
+        or minutes of model time per second of footage, it belongs in the desktop runtime.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to get done that the app does not let you do?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like it to do
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where it should live
+      options:
+        - Desktop runtime
+        - Browser
+        - Either, as long as it is done properly
+    validations:
+      required: true
+  - type: textarea
+    id: reference
+    attributes:
+      label: How the tools you already use do it
+      description: A named tool and the menu or preset it lives under is more useful than a description of the outcome.
+  - type: textarea
+    id: proof
+    attributes:
+      label: How we would know it works
+      description: The measurement that would settle it. A file, an ffprobe line, a number.

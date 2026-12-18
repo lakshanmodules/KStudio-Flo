@@ -1,0 +1,12 @@
+{
+  "name": "@kstudio/flo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "KStudio Flo: media engine module (Flo Stabilise, Flo Upscale, Flo Transcode, Flo Repair). Core is framework-free; UI mounts into the KStudio One launcher.",
+  "scripts": {
+    "serve": "python3 -m http.server 8123",
+    "test:stab": "node harness/run.mjs stabilise"
+  },
+  "license": "GPL-3.0-only"
+}

@@ -339,7 +339,9 @@ jobs:
               if (-not $v) { Write-Host "no Avid essence was extracted"; $failed += "Avid essence missing" }
               else {
                 Write-Host "===== Avid: raw2bmx -o out/mxf/avid-op1a.mxf --vc3_1080i_1242 $($v.Name)"
-                raw2bmx -o out/mxf/avid-op1a.mxf --vc3_1080i_1242 $v.FullName
+                # -f 2997 is 30000/1001. Without it raw2bmx takes the VC-3 mode's default 25 fps and
+                # the round trip silently changes the clip's rate and duration.
+                raw2bmx -o out/mxf/avid-op1a.mxf --vc3_1080i_1242 -f 2997 $v.FullName
                 if ($LASTEXITCODE -ne 0) { Write-Host "raw2bmx exited $LASTEXITCODE"; $failed += "raw2bmx write from the Avid essence" }
                 else {
                   Write-Host "===== Avid: mxf2raw --info on the OP1a written back"
@@ -496,4 +498,7 @@ jobs:
           }
           Write-Host "opened cleanly: $($opened -join ', ')"
           if (-not $stopped) { Write-Host "no file named a camera or deck maker" }
+          # A file that mxf2raw refuses leaves $LASTEXITCODE at 1, and the pwsh wrapper ends the step
+          # with it. The survey reports; it does not assert, so it exits 0 on purpose.
+          exit 0
 

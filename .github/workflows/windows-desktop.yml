@@ -83,11 +83,23 @@ jobs:
           vcpkg install uriparser:x64-windows
           vcpkg list
 
+      # The runner image moves. "Visual Studio 17 2022" is not on the current image (it ships
+      # Visual Studio 18), so the generator is taken from the ones cmake reports and printed,
+      # rather than pinned to a name that may not exist.
       - name: Configure bmx (tests and tools off)
         shell: pwsh
         run: |
-          cmake -S third_party/bmx -B build/bmx -G "Visual Studio 17 2022" -A x64 `
+          $gens = (cmake --help) | Select-String -Pattern 'Visual Studio (\d+) (\d{4})' -AllMatches |
+            ForEach-Object { $_.Matches } |
+            ForEach-Object { "Visual Studio $($_.Groups[1].Value) $($_.Groups[2].Value)" } |
+            Select-Object -Unique | Sort-Object { [int](($_ -split ' ')[2]) }
+          Write-Host "generators found: $($gens -join '; ')"
+          if (-not $gens) { Write-Host "cmake reports no Visual Studio generator"; exit 1 }
+          $gen = $gens | Select-Object -Last 1
+          Write-Host "using: $gen"
+          cmake -S third_party/bmx -B build/bmx -G $gen -A x64 `
             -DBMX_BUILD_TESTING=OFF -DBMX_BUILD_TOOLS=OFF -DBMX_BUILD_APPS=ON
+          if ($LASTEXITCODE -ne 0) { Write-Host "cmake configure exited $LASTEXITCODE"; exit 1 }
 
       - name: Build mxf2raw and raw2bmx
         shell: pwsh

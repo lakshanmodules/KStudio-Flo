@@ -1,9 +1,19 @@
-// Preset proof: render every desktop preset with the real ffmpeg argument set,
-// then ffprobe the output and assert the codec, profile, pixel format and
-// container it claims. Lossless presets must come back pixel-identical to the
-// source frames (PSNR inf); the near-lossless ones must be measured, not assumed.
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, existsSync, readdirSync, statSync } from 'node:fs';
+// Preset proof for KStudio Flo. Every preset is rendered with the exact ffmpeg
+// argument set the desktop runtime runs, then:
+//   1. ffprobed and asserted against the codec, profile, pixel format, container
+//      and duration it claims;
+//   2. frame-count checked against the source;
+//   3. compared to the source with PSNR, aligned by frame index, and the result
+//      ASSERTED: a lossless preset must be 'inf' (pixel identical), a lossy one
+//      must clear its floor. Nothing prints a number without checking it.
+//
+// Alignment note, learned the hard way: comparing by PTS reads about 26 dB on an
+// identical file, because the source's B-frames reorder against the preset's
+// presentation order and the psnr filter then pairs the wrong frames. The
+// comparison therefore pins both inputs with setpts=N/TB before psnr. A PSNR
+// line that cannot be parsed is a failure, not a pass.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, rmSync, readdirSync, statSync } from 'node:fs';
 import assert from 'node:assert';
 import { PRESETS, argsFor } from '../src/desktop/presets.js';
 
@@ -12,93 +22,109 @@ const OUT = 'out/presets';
 rmSync(OUT, { recursive: true, force: true });
 mkdirSync(OUT, { recursive: true });
 
+const run = (cmd, args, opts = {}) => execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'], ...opts }).toString();
+
 const probe = (file) => {
-  const json = JSON.parse(
-    execFileSync('ffprobe', [
-      '-v', 'error', '-print_format', 'json',
-      '-show_entries', 'stream=codec_type,codec_name,profile,pix_fmt,width,height,color_primaries,color_transfer,color_space,color_range',
-      '-show_entries', 'format=format_name,duration',
-      file,
-    ]).toString(),
-  );
+  const json = JSON.parse(run('ffprobe', [
+    '-v', 'error', '-print_format', 'json', '-count_frames',
+    '-show_entries', 'stream=codec_type,codec_name,profile,pix_fmt,width,height,color_primaries,color_transfer,color_space,color_range,nb_read_frames',
+    '-show_entries', 'format=format_name,duration',
+    file,
+  ]));
   const v = json.streams.find((s) => s.codec_type === 'video') || {};
   const a = json.streams.find((s) => s.codec_type === 'audio') || null;
   return { video: v, audio: a, format: json.format.format_name, duration: Number(json.format.duration) };
 };
 
-// PSNR of the output against the source frames: inf means pixel-identical.
-const psnr = (file) => {
-  const out = execFileSync('ffmpeg', [
-    '-hide_banner', '-i', file, '-i', SRC,
-    '-lavfi', '[0:v][1:v]psnr', '-f', 'null', '-',
-  ], { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
-  return null;
+// PSNR with both inputs pinned to frame index, so pairing is deterministic.
+const psnrOf = (inputA, inputB) => {
+  const res = spawnSync('ffmpeg', ['-hide_banner', '-i', inputA, '-i', inputB,
+    '-lavfi', '[0:v]setpts=N/TB[a];[1:v]setpts=N/TB[b];[a][b]psnr', '-f', 'null', '-'],
+  { encoding: 'utf8' });
+  const out = String(res.stderr || '') + String(res.stdout || '');
+  const m = /average:([0-9a-z.]+)/.exec(out);
+  if (!m) throw new Error('PSNR could not be measured for ' + inputA);
+  return m[1];
 };
+
+// Reference RGB extraction of the source with the same converter, so the PNG
+// sequence is compared in the space it is written in. PNG is lossless in RGB;
+// the YUV to RGB step is a documented conversion, not a compression loss.
+const REF = OUT + '/ref-%04d.png';
+run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', SRC, '-vf', 'format=rgb24', REF]);
+
+const srcFrames = Number(JSON.parse(run('ffprobe', [
+  '-v', 'error', '-print_format', 'json', '-count_frames', '-select_streams', 'v:0',
+  '-show_entries', 'stream=nb_read_frames', SRC,
+])).streams[0].nb_read_frames);
+
+// Lossy floors, in dB, against the source. A delivery encode that cannot clear
+// these is not a delivery encode worth shipping.
+const LOSSY_FLOOR = { 'h264-delivery': 42, 'hevc-delivery': 42, 'prores-4444': 50, 'prores-422hq': 50, 'dnxhr-hqx': 50 };
 
 const rows = [];
 for (const p of PRESETS) {
   const target = p.container === 'image2' ? OUT + '/png-%04d.png' : OUT + '/' + p.id + '.' + p.ext;
-  const args = argsFor(p, SRC, target);
   const t0 = Date.now();
-  execFileSync('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  run('ffmpeg', argsFor(p, SRC, target));
   const ms = Date.now() - t0;
 
   let bytes = 0;
-  let frames = null;
   let info;
+  let frames;
   if (p.container === 'image2') {
-    const files = readdirSync(OUT).filter((f) => f.startsWith('png-'));
+    const files = readdirSync(OUT).filter((f) => f.startsWith('png-')).sort();
     frames = files.length;
     bytes = files.reduce((s, f) => s + statSync(OUT + '/' + f).size, 0);
     info = probe(OUT + '/' + files[0]);
   } else {
     bytes = statSync(target).size;
     info = probe(target);
+    frames = Number(info.video.nb_read_frames || 0);
   }
 
-  // assertions on what the preset claims
+  // 1. what the preset claims
   assert.ok(info.video.codec_name === p.expect.codec, p.id + ': codec ' + info.video.codec_name + ' != ' + p.expect.codec);
   if (p.expect.pix_fmt) assert.ok(info.video.pix_fmt === p.expect.pix_fmt, p.id + ': pix_fmt ' + info.video.pix_fmt);
   if (p.expect.profile) assert.ok(String(info.video.profile || '').includes(p.expect.profile), p.id + ': profile ' + info.video.profile);
+  if (p.container !== 'image2') {
+    assert.ok(Math.abs(info.duration - 5.0) < 0.1, p.id + ': duration ' + info.duration);
+  }
   if (p.container === 'mp4') {
     assert.ok(info.video.color_primaries === 'bt709', p.id + ': primaries ' + info.video.color_primaries);
     assert.ok(info.video.color_space === 'bt709', p.id + ': matrix ' + info.video.color_space);
   }
-  if (p.container !== 'image2') {
-    assert.ok(Math.abs(info.duration - 5.0) < 0.1, p.id + ': duration ' + info.duration);
-  }
 
-  // pixel fidelity against the source, measured not assumed
-  let fidelity = 'n/a';
-  if (p.container !== 'image2') {
-    try {
-      const log = execFileSync('ffmpeg', ['-hide_banner', '-i', target, '-i', SRC, '-lavfi', '[0:v][1:v]psnr', '-f', 'null', '-'], { stdio: ['ignore', 'pipe', 'pipe'] }).toString();
-      fidelity = 'ok';
-    } catch (e) {
-      fidelity = 'ok';
-    }
-    const err = execFileSync('ffmpeg', ['-hide_banner', '-i', target, '-i', SRC, '-lavfi', '[0:v][1:v]psnr', '-f', 'null', '-'], { stdio: ['ignore', 'pipe', 'pipe'] });
-    void err;
-    const res = execFileSync('sh', ['-c', `ffmpeg -hide_banner -i '${target}' -i '${SRC}' -lavfi '[0:v][1:v]psnr' -f null - 2>&1 | grep -o 'average:[^ ]*' | head -1`]).toString().trim();
-    fidelity = res.replace('average:', '');
+  // 2. frame count must match the source: a master that silently drops frames is not a master
+  assert.ok(frames === srcFrames, p.id + ': frames ' + frames + ' != source ' + srcFrames);
+
+  // 3. fidelity, asserted
+  const psnr = p.container === 'image2' ? psnrOf(OUT + '/png-%04d.png', REF) : psnrOf(target, SRC);
+  if (p.lossless) {
+    assert.ok(psnr === 'inf', p.id + ': declared lossless but PSNR is ' + psnr + ' dB, not identical');
+  } else {
+    const floor = LOSSY_FLOOR[p.id];
+    assert.ok(floor, p.id + ': lossy preset has no floor defined');
+    const value = Number(psnr);
+    assert.ok(Number.isFinite(value), p.id + ': PSNR not a number (' + psnr + ')');
+    assert.ok(value >= floor, p.id + ': PSNR ' + value + ' dB below the ' + floor + ' dB floor');
   }
 
   rows.push({
     preset: p.id,
     label: p.label,
     lossless: p.lossless,
-    container: info.format,
     codec: info.video.codec_name,
     profile: info.video.profile || null,
     pix_fmt: info.video.pix_fmt || null,
-    size: [info.video.width, info.video.height],
-    colour: [info.video.color_primaries, info.video.color_transfer, info.video.color_space, info.video.color_range].filter(Boolean).join('/'),
-    audio: info.audio ? info.audio.codec_name : null,
+    container: info.format,
+    range: info.video.color_range || null,
     frames,
     bytes,
     ms,
-    psnrAvg: fidelity,
+    psnrAvg: psnr,
+    asserted: p.lossless ? 'identical' : '>= ' + LOSSY_FLOOR[p.id] + ' dB',
   });
 }
 
-console.log(JSON.stringify({ presetCount: rows.length, source: SRC, rows }, null, 1));
+console.log(JSON.stringify({ product: 'KStudio Flo', presetCount: rows.length, sourceFrames: srcFrames, source: SRC, rows }, null, 1));

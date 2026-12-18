@@ -147,13 +147,46 @@ jobs:
           $bins = $bins | Select-Object -Unique
           $env:PATH = ($bins -join ';') + ";$env:PATH"
           Write-Host "binaries in: $($bins -join '; ')"
+          # Each sample is read on its own, so one unreadable file does not hide the other's result.
+          # The step still fails at the end if any sample could not be read.
+          $failed = @()
           foreach ($f in @('fixtures/camera/C0023S01.mxf', 'fixtures/camera/MXFa003a_cgop.mxf')) {
             Write-Host "===== mxf2raw --info $f"
             mxf2raw --info --info-format text --log-level 1 $f
-            if ($LASTEXITCODE -ne 0) { Write-Host "mxf2raw exited $LASTEXITCODE on $f"; exit 1 }
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "mxf2raw exited $LASTEXITCODE on $f"
+              $failed += $f
+            }
+          }
+
+          # Diagnostic only, and not a substitute for reading the fixture. C0023S01.mxf as published
+          # upstream starts with zero bytes before the header partition pack, and bmx looks for that
+          # key at offset 0. This reads a temporary copy with those bytes dropped, to show whether the
+          # rest of the file is MXF. It does not touch the fixture and does not change the verdict.
+          $src = 'fixtures/camera/C0023S01.mxf'
+          $bytes = [System.IO.File]::ReadAllBytes($src)
+          $runin = 0
+          while ($runin -lt 16 -and $bytes[$runin] -eq 0) { $runin++ }
+          Write-Host "===== diagnostic: $src begins with $runin zero byte(s) before the first non-zero byte"
+          if ($runin -gt 0) {
+            $copy = Join-Path $env:RUNNER_TEMP 'C0023S01-without-runin.mxf'
+            $out = New-Object byte[] ($bytes.Length - $runin)
+            [Array]::Copy($bytes, $runin, $out, 0, $out.Length)
+            [System.IO.File]::WriteAllBytes($copy, $out)
+            Write-Host "===== diagnostic: mxf2raw --info on that copy, $runin byte(s) dropped ($copy)"
+            mxf2raw --info --info-format text --log-level 1 $copy
+            Write-Host "diagnostic copy exit code: $LASTEXITCODE (informational; the verdict below is about the fixture)"
+          }
+
+          if ($failed.Count -gt 0) {
+            Write-Host "mxf2raw could not read: $($failed -join ', ')"
+            exit 1
           }
 
       - name: Write an OP1a from one sample's essence and read it back
+        # Runs even if a camera sample above could not be read, so the OP1a evidence is not held
+        # hostage by a fixture problem. The job still reports red from the step that failed.
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           # mxf2raw and raw2bmx are built into different app directories, so both are put on PATH.

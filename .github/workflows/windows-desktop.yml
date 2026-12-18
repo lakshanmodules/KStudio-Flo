@@ -10,6 +10,11 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      survey:
+        description: 'Survey every MXF file on samples.ffmpeg.org (downloads up to a few hundred MB; never runs on a push)'
+        type: boolean
+        default: false
 
 jobs:
   build-and-prove:
@@ -223,12 +228,14 @@ jobs:
           $env:PATH = ($bins -join ';') + ";$env:PATH"
           Write-Host "binaries in: $($bins -join '; ')"
           New-Item -ItemType Directory -Force -Path out/ess, out/mxf | Out-Null
-          mxf2raw --ess-out out/ess fixtures/camera/MXFa003a_cgop.mxf
+          # --ess-out takes a filename prefix, not a directory: bmx appends the essence type's own
+          # extension to it. The prefix is therefore inside out/ess.
+          mxf2raw --ess-out out/ess/ess fixtures/camera/MXFa003a_cgop.mxf
           if ($LASTEXITCODE -ne 0) { Write-Host "essence extraction exited $LASTEXITCODE"; exit 1 }
           Write-Host "===== extracted essence"
-          Get-ChildItem out/ess | Format-Table Name, Length
-          $v = Get-ChildItem out/ess | Where-Object { $_.Name -match '\.(m2v|mpv|m4v|mpeg2)$' } | Select-Object -First 1
-          if (-not $v) { Write-Host "no video essence file was extracted"; exit 1 }
+          Get-ChildItem out/ess -Recurse | Format-Table FullName, Length
+          $v = Get-ChildItem out/ess -Recurse -File | Sort-Object Length -Descending | Select-Object -First 1
+          if (-not $v) { Write-Host "no essence file was extracted"; exit 1 }
           Write-Host "===== raw2bmx from $($v.Name)"
           raw2bmx -o out/mxf/op1a.mxf --mpeg2lg $v.FullName
           if ($LASTEXITCODE -ne 0) { Write-Host "raw2bmx exited $LASTEXITCODE"; exit 1 }
@@ -236,27 +243,53 @@ jobs:
           mxf2raw --info --info-format text --log-level 1 out/mxf/op1a.mxf
           if ($LASTEXITCODE -ne 0) { Write-Host "reading the OP1a back exited $LASTEXITCODE"; exit 1 }
 
-      # Informational survey, so a choice of positive sample can be made from tested files rather than
-      # alphabetically. It never fails the job on a file it cannot read; it reports what mxf2raw says.
-      - name: Survey every MXF file on samples.ffmpeg.org
-        if: ${{ !cancelled() }}
+  # On demand only (workflow_dispatch with survey=true). Never on a push: it downloads from
+  # samples.ffmpeg.org and would slow every run for a question that is asked once.
+  mxf-sample-survey:
+    name: survey ffmpeg MXF samples with mxf2raw
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.survey }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: vcpkg install uriparser
+        shell: pwsh
+        run: vcpkg install uriparser:x64-windows
+
+      - name: Configure bmx
+        shell: pwsh
+        run: |
+          $gens = (cmake --help) | Select-String -Pattern 'Visual Studio (\d+) (\d{4})' -AllMatches |
+            ForEach-Object { $_.Matches } |
+            ForEach-Object { "Visual Studio $($_.Groups[1].Value) $($_.Groups[2].Value)" } |
+            Select-Object -Unique | Sort-Object { [int](($_ -split ' ')[2]) }
+          $gen = $gens | Select-Object -Last 1
+          Write-Host "using: $gen"
+          cmake -S third_party/bmx -B build/bmx -G $gen -A x64 `
+            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" `
+            -DBMX_BUILD_TESTING=OFF -DBMX_BUILD_TOOLS=OFF -DBMX_BUILD_APPS=ON
+          if ($LASTEXITCODE -ne 0) { Write-Host "cmake configure exited $LASTEXITCODE"; exit 1 }
+
+      - name: Build mxf2raw
+        shell: pwsh
+        run: |
+          cmake --build build/bmx --config Release --target mxf2raw
+          if ($LASTEXITCODE -ne 0) { Write-Host "build exited $LASTEXITCODE"; exit 1 }
+
+      - name: Survey samples.ffmpeg.org/MXF (smallest first, stop after three that open)
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          $bins = @()
-          foreach ($exe in @('mxf2raw.exe', 'raw2bmx.exe')) {
-            $d = (Get-ChildItem -Recurse build -Filter $exe | Select-Object -First 1).DirectoryName
-            if (-not $d) { Write-Host "$exe was not built"; exit 1 }
-            $bins += $d
-          }
-          $bins = $bins | Select-Object -Unique
-          $env:PATH = ($bins -join ';') + ";$env:PATH"
+          $bin = (Get-ChildItem -Recurse build -Filter mxf2raw.exe | Select-Object -First 1).DirectoryName
+          if (-not $bin) { Write-Host "mxf2raw was not built"; exit 1 }
+          $env:PATH = "$bin;$env:PATH"
 
           $base = 'https://samples.ffmpeg.org/MXF/'
           $queue = New-Object System.Collections.Queue
           $queue.Enqueue('')
           $seen = @{}
-          $files = @()
+          $urls = @()
           while ($queue.Count -gt 0) {
             $d = $queue.Dequeue()
             if ($seen.ContainsKey($d)) { continue }
@@ -268,37 +301,54 @@ jobs:
             foreach ($m in [regex]::Matches($html, 'href="([^"]+)"')) {
               $h = $m.Groups[1].Value
               if ($h -match '^\?' -or $h -match '^\.\.') { continue }
-              if ($h -match '(?i)\.mxf$') { $files += ($url + $h) }
+              if ($h -match '(?i)\.mxf$') { $urls += ($url + $h) }
               elseif ($h -match '/$' -and $h -notmatch '^/') {
                 $nd = $d + $h
                 if (-not $seen.ContainsKey($nd)) { $queue.Enqueue($nd) }
               }
             }
           }
-          $files = $files | Select-Object -Unique
-          Write-Host "files found: $($files.Count)"
-          foreach ($f in $files) { Write-Host "  $f" }
+          $urls = $urls | Select-Object -Unique
+          Write-Host "candidates: $($urls.Count)"
 
-          foreach ($u in $files) {
-            $name = ($u -split '/')[-1]
-            $dest = Join-Path $env:RUNNER_TEMP $name
-            Write-Host "===== downloading $u"
-            curl.exe -sS -L --retry 2 --max-time 900 -o "$dest" "$u"
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dest)) {
-              Write-Host "download failed for $u (curl exit $LASTEXITCODE)"
-              continue
-            }
-            $size = (Get-Item $dest).Length
-            Write-Host "===== mxf2raw --info on $name ($size bytes)"
-            $out = (& mxf2raw --info --info-format text --log-level 1 $dest 2>&1 | Out-String)
-            $code = $LASTEXITCODE
-            $lines = $out -split "`r?`n"
-            if ($lines.Count -gt 220) {
-              Write-Host (($lines[0..219]) -join "`n")
-              Write-Host ".... truncated at 220 of $($lines.Count) lines"
-            } else {
-              Write-Host $out
-            }
-            Write-Host "exit code: $code"
-            Remove-Item $dest -Force -ErrorAction SilentlyContinue
+          # Sizes first, so the big files are only touched if nothing smaller opens.
+          $cand = @()
+          foreach ($u in $urls) {
+            $len = -1
+            $h = & curl.exe -sSI --max-time 60 $u 2>$null
+            foreach ($line in $h) { if ($line -match '^content-length:\s*(\d+)') { $len = [int64]$Matches[1] } }
+            $cand += [pscustomobject]@{ Url = $u; Name = ($u -split '/')[-1]; Bytes = $len }
           }
+          $cand = $cand | Sort-Object Bytes
+          foreach ($c in $cand) { Write-Host ("  {0,12}  {1}" -f $c.Bytes, $c.Name) }
+
+          $clean = @()
+          $limit = 3
+          foreach ($pass in @('small', 'large')) {
+            foreach ($c in $cand) {
+              if ($clean.Count -ge $limit) { break }
+              $big = ($c.Bytes -gt 62914560)
+              if ($pass -eq 'small' -and $big) { continue }
+              if ($pass -eq 'large' -and -not $big) { continue }
+              $dest = Join-Path $env:RUNNER_TEMP $c.Name
+              Write-Host "===== downloading $($c.Name) ($($c.Bytes) bytes)"
+              curl.exe -sS -L --retry 2 --max-time 900 -o "$dest" "$($c.Url)"
+              if ($LASTEXITCODE -ne 0 -or -not (Test-Path $dest)) {
+                Write-Host "download failed for $($c.Url) (curl exit $LASTEXITCODE)"
+                continue
+              }
+              $out = (& mxf2raw --info --info-format text --log-level 1 $dest 2>&1 | Out-String)
+              $code = $LASTEXITCODE
+              Write-Host "===== $($c.Name): exit code $code"
+              if ($code -eq 0) {
+                $clean += $c.Name
+                $out -split "`r?`n" | Select-String -Pattern 'company_name|product_name|product_version|platform|edit_rate|duration|essence_type|ec_label|stored_width|stored_height|audio|Track #' | ForEach-Object { Write-Host "  $_" }
+                if ($out -notmatch 'company_name') { Write-Host "  no company_name in this file's metadata" }
+                if ($out -notmatch 'product_name') { Write-Host "  no product_name in this file's metadata" }
+              } else {
+                $out -split "`r?`n" | Select-String -Pattern 'ERROR|Warning' | Select-Object -First 8 | ForEach-Object { Write-Host "  $_" }
+              }
+              Remove-Item $dest -Force -ErrorAction SilentlyContinue
+            }
+          }
+          Write-Host "opened cleanly: $($clean -join ', ')"

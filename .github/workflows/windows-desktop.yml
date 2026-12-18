@@ -121,17 +121,32 @@ jobs:
       - name: bmx version it built from
         shell: pwsh
         run: |
-          $bin = (Get-ChildItem -Recurse build -Filter mxf2raw.exe | Select-Object -First 1).DirectoryName
-          $env:PATH = "$bin;$env:PATH"
-          Write-Host "binary: $bin"
+          # mxf2raw and raw2bmx are built into different app directories, so both are put on PATH.
+          $bins = @()
+          foreach ($exe in @('mxf2raw.exe', 'raw2bmx.exe')) {
+            $d = (Get-ChildItem -Recurse build -Filter $exe | Select-Object -First 1).DirectoryName
+            if (-not $d) { Write-Host "$exe was not built"; exit 1 }
+            $bins += $d
+          }
+          $bins = $bins | Select-Object -Unique
+          $env:PATH = ($bins -join ';') + ";$env:PATH"
+          Write-Host "binaries in: $($bins -join '; ')"
           mxf2raw --version
           raw2bmx --version
 
       - name: Read both camera samples
         shell: pwsh
         run: |
-          $bin = (Get-ChildItem -Recurse build -Filter mxf2raw.exe | Select-Object -First 1).DirectoryName
-          $env:PATH = "$bin;$env:PATH"
+          # mxf2raw and raw2bmx are built into different app directories, so both are put on PATH.
+          $bins = @()
+          foreach ($exe in @('mxf2raw.exe', 'raw2bmx.exe')) {
+            $d = (Get-ChildItem -Recurse build -Filter $exe | Select-Object -First 1).DirectoryName
+            if (-not $d) { Write-Host "$exe was not built"; exit 1 }
+            $bins += $d
+          }
+          $bins = $bins | Select-Object -Unique
+          $env:PATH = ($bins -join ';') + ";$env:PATH"
+          Write-Host "binaries in: $($bins -join '; ')"
           foreach ($f in @('fixtures/camera/C0023S01.mxf', 'fixtures/camera/MXFa003a_cgop.mxf')) {
             Write-Host "===== mxf2raw --info $f"
             mxf2raw --info --info-format text --log-level 1 $f
@@ -141,8 +156,16 @@ jobs:
       - name: Write an OP1a from one sample's essence and read it back
         shell: pwsh
         run: |
-          $bin = (Get-ChildItem -Recurse build -Filter mxf2raw.exe | Select-Object -First 1).DirectoryName
-          $env:PATH = "$bin;$env:PATH"
+          # mxf2raw and raw2bmx are built into different app directories, so both are put on PATH.
+          $bins = @()
+          foreach ($exe in @('mxf2raw.exe', 'raw2bmx.exe')) {
+            $d = (Get-ChildItem -Recurse build -Filter $exe | Select-Object -First 1).DirectoryName
+            if (-not $d) { Write-Host "$exe was not built"; exit 1 }
+            $bins += $d
+          }
+          $bins = $bins | Select-Object -Unique
+          $env:PATH = ($bins -join ';') + ";$env:PATH"
+          Write-Host "binaries in: $($bins -join '; ')"
           New-Item -ItemType Directory -Force -Path out/ess, out/mxf | Out-Null
           mxf2raw --ess-out out/ess fixtures/camera/MXFa003a_cgop.mxf
           if ($LASTEXITCODE -ne 0) { Write-Host "essence extraction exited $LASTEXITCODE"; exit 1 }

@@ -7,5 +7,4 @@ C0023S01.mxf|https://samples.ffmpeg.org/MXF/C0023S01.mxf|mpeg4 352x288 25 + 4x p
 # product_name as recorded in the file itself): a third-party-written OP1a, used as the positive
 # case. C0023S01.mxf is a partial file that begins with 8 zero bytes before the header partition
 # pack and is inconsistent after it; it is used only as the negative case, where mxf2raw must
-# refuse it. A genuine camera-originated file is still missing. The directory name "camera" is
-# historical and is not a claim about either file.
+# refuse it. A genuine camera-originated file is still missing.

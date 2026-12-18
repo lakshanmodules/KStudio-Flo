@@ -213,6 +213,9 @@ jobs:
             exit 1
           }
           Write-Host "both cases behaved as asserted: positive sample read, negative sample refused"
+          # The diagnostic above deliberately runs a command that exits 1, and the pwsh wrapper ends
+          # the step with $LASTEXITCODE. Exit 0 explicitly so a passing assertion is not reported red.
+          exit 0
 
       - name: Write an OP1a from one sample's essence and read it back
         # Runs even if the fixtures above could not be read, so the OP1a evidence is not held

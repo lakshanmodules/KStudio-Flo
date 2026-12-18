@@ -16,8 +16,10 @@ time.
   MSVC bmx does not link a UUID library (ole32 is already linked) and builds uriparser and expat
   itself, from `FetchContent` at configure time, because `cmake/ext_uriparser.cmake` and
   `cmake/ext_expat.cmake` take that branch when `MSVC` is set.
-- Configured with `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`, because libMXF (fetched at configure time)
-  has a `git_version` helper declaring `cmake_minimum_required` below 3.5, and CMake 4.5 on the
+- Configured with `-DCMAKE_POLICY_VERSION_MINIMUM=3.5`, because libMXF and cmake-git-version-tracking
+  (both fetched at configure time) declare `cmake_minimum_required` below 3.5, and CMake 4.5 on the
   current `windows-latest` image refuses that with "Compatibility with CMake < 3.5 has been removed".
   The flag is CMake's documented migration path and is passed on the command line only; no vendored
-  or fetched source is patched.
+  or fetched source is patched. In the workflow the value is quoted, because PowerShell splits an
+  unquoted argument starting with `-` at its first `.`, which delivers `...=3` and fails with
+  `Invalid CMAKE_POLICY_VERSION_MINIMUM value "3"`.

@@ -97,13 +97,17 @@ jobs:
           if (-not $gens) { Write-Host "cmake reports no Visual Studio generator"; exit 1 }
           $gen = $gens | Select-Object -Last 1
           Write-Host "using: $gen"
-          # bmx fetches libMXF at configure time, and libMXF's git_version helper declares
+          # bmx fetches libMXF and cmake-git-version-tracking at configure time, and both declare
           # cmake_minimum_required below 3.5, which CMake 4.5 on this image refuses outright
           # ("Compatibility with CMake < 3.5 has been removed"). CMAKE_POLICY_VERSION_MINIMUM
           # is CMake's own migration path for that. It is a command-line flag: nothing in the
           # vendored tree or in the fetched sources is edited.
+          #
+          # The value must be quoted. PowerShell splits an unquoted argument that starts with "-"
+          # at its first ".", so -DCMAKE_POLICY_VERSION_MINIMUM=3.5 arrives at cmake as "...=3"
+          # plus ".5", and configure stops with: Invalid CMAKE_POLICY_VERSION_MINIMUM value "3".
           cmake -S third_party/bmx -B build/bmx -G $gen -A x64 `
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
+            "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" `
             -DBMX_BUILD_TESTING=OFF -DBMX_BUILD_TOOLS=OFF -DBMX_BUILD_APPS=ON
           if ($LASTEXITCODE -ne 0) { Write-Host "cmake configure exited $LASTEXITCODE"; exit 1 }
 

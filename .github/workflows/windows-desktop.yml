@@ -158,7 +158,7 @@ jobs:
           # Positive case: an MXF whose header partition key is at offset 0. mxf2raw must read it.
           # This file is Snell & Wilcox MXF Wrap Wizard output: a third-party-written OP1a, NOT a
           # camera-originated file. Nothing here may be reported as a camera sample.
-          $pos = 'fixtures/camera/MXFa003a_cgop.mxf'
+          $pos = 'fixtures/mxf/MXFa003a_cgop.mxf'
           Write-Host "===== positive case: mxf2raw --info $pos"
           mxf2raw --info --info-format text --log-level 1 $pos
           if ($LASTEXITCODE -ne 0) {
@@ -173,7 +173,7 @@ jobs:
           # PASSES when mxf2raw refuses it with MXF_RESULT_INVALID_FILE and fails if it accepts it.
           # This file is the negative case. It is a partial file from a public archive, not a camera
           # sample that failed.
-          $neg = 'fixtures/camera/C0023S01.mxf'
+          $neg = 'fixtures/mxf/C0023S01.mxf'
           Write-Host "===== negative case: mxf2raw must refuse $neg"
           $out = (& mxf2raw --info --info-format text --log-level 1 $neg 2>&1 | Out-String)
           $code = $LASTEXITCODE
@@ -193,7 +193,7 @@ jobs:
           # upstream starts with zero bytes before the header partition pack, and bmx looks for that
           # key at offset 0. This reads a temporary copy with those bytes dropped, to show whether the
           # rest of the file is MXF. It does not touch the fixture and does not change the verdict.
-          $src = 'fixtures/camera/C0023S01.mxf'
+          $src = 'fixtures/mxf/C0023S01.mxf'
           $bytes = [System.IO.File]::ReadAllBytes($src)
           $runin = 0
           while ($runin -lt 16 -and $bytes[$runin] -eq 0) { $runin++ }
@@ -233,7 +233,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path out/ess, out/mxf | Out-Null
           # --ess-out takes a filename prefix, not a directory: bmx appends the essence type's own
           # extension to it. The prefix is therefore inside out/ess.
-          mxf2raw --ess-out out/ess/ess fixtures/camera/MXFa003a_cgop.mxf
+          mxf2raw --ess-out out/ess/ess fixtures/mxf/MXFa003a_cgop.mxf
           if ($LASTEXITCODE -ne 0) { Write-Host "essence extraction exited $LASTEXITCODE"; exit 1 }
           Write-Host "===== extracted essence"
           Get-ChildItem out/ess -Recurse | Format-Table FullName, Length

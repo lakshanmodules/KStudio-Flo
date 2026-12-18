@@ -34,8 +34,8 @@ timecode and metadata carry, and every preset is checked against them.
 
 | Slot | File | Purpose |
 | --- | --- | --- |
-| `fixtures/camera/nikon-reference.*` | waiting on him | colour tags, timecode, metadata carry, Nikon mov/mp4 decode |
-| `fixtures/camera/fujifilm-reference.*` | waiting on him | colour tags, timecode, metadata carry, Fujifilm HEVC/ProRes decode |
+| `fixtures/mxf/nikon-reference.*` | waiting on him | colour tags, timecode, metadata carry, Nikon mov/mp4 decode |
+| `fixtures/mxf/fujifilm-reference.*` | waiting on him | colour tags, timecode, metadata carry, Fujifilm HEVC/ProRes decode |
 
 ## Writing mxf: what we promise and what we do not
 

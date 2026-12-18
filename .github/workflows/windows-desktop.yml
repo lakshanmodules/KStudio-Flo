@@ -271,7 +271,9 @@ jobs:
             $v480 = Get-ChildItem out/ess480 -Recurse -File | Sort-Object Length -Descending | Select-Object -First 1
             if (-not $v480) { Write-Host "no 480-line essence was extracted"; $failed += "480-line essence missing" }
             else {
-              $out480 = (& raw2bmx -o out/mxf/op1a480.mxf --mpeg2lg_mp_ml_576i $v480.FullName 2>&1 | Out-String)
+              # Plain --mpeg2lg, not the 576i-specific mode: the 576i mode rejects the frame rate
+              # before it looks at the vertical size, which would assert the wrong refusal.
+              $out480 = (& raw2bmx -o out/mxf/op1a480.mxf --mpeg2lg $v480.FullName 2>&1 | Out-String)
               $code480 = $LASTEXITCODE
               Write-Host $out480
               Write-Host "exit code: $code480"
@@ -289,6 +291,56 @@ jobs:
 
           if ($failed.Count -gt 0) { Write-Host "FAILED: $($failed -join '; ')"; exit 1 }
           Write-Host "OP1a round trip passed and the 480-line refusal is asserted"
+          exit 0
+
+      - name: Read the Avid Media Composer OP1a and round-trip its essence
+        # The positive case that matches what this product actually meets: a post-production OP1a
+        # written by Avid Media Composer, VC-3 1080i. Not camera-originated, and labelled as such.
+        # Downloaded at run time rather than committed: 110,232,161 bytes is over GitHub's file limit.
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $bins = @()
+          foreach ($exe in @('mxf2raw.exe', 'raw2bmx.exe')) {
+            $d = (Get-ChildItem -Recurse build -Filter $exe | Select-Object -First 1).DirectoryName
+            if (-not $d) { Write-Host "$exe was not built"; exit 1 }
+            $bins += $d
+          }
+          $bins = $bins | Select-Object -Unique
+          $env:PATH = ($bins -join ';') + ";$env:PATH"
+          New-Item -ItemType Directory -Force -Path out/avid, out/mxf | Out-Null
+          $failed = @()
+
+          $avid = Join-Path $env:RUNNER_TEMP 'PW0805A0V01.4C5B5636.EFA330.mxf'
+          curl.exe -sS -L --retry 2 --max-time 900 -o "$avid" 'https://samples.ffmpeg.org/MXF/issue2160/PW0805A0V01.4C5B5636.EFA330.mxf'
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $avid)) { Write-Host "download failed (curl exit $LASTEXITCODE)"; exit 1 }
+          Write-Host "downloaded $avid ($((Get-Item $avid).Length) bytes)"
+
+          Write-Host "===== Avid: mxf2raw --info on the source OP1a"
+          mxf2raw --info --info-format text --log-level 1 $avid
+          if ($LASTEXITCODE -ne 0) { Write-Host "reading the Avid OP1a exited $LASTEXITCODE"; $failed += "read of the Avid OP1a" }
+          else {
+            Write-Host "===== Avid: mxf2raw --ess-out"
+            mxf2raw --ess-out out/avid/ess $avid
+            if ($LASTEXITCODE -ne 0) { Write-Host "essence extraction exited $LASTEXITCODE"; $failed += "Avid essence extraction" }
+            else {
+              Get-ChildItem out/avid -Recurse -File | Format-Table FullName, Length
+              $v = Get-ChildItem out/avid -Recurse -File | Sort-Object Length -Descending | Select-Object -First 1
+              if (-not $v) { Write-Host "no Avid essence was extracted"; $failed += "Avid essence missing" }
+              else {
+                Write-Host "===== Avid: raw2bmx -o out/mxf/avid-op1a.mxf --vc3_1080i_1242 $($v.Name)"
+                raw2bmx -o out/mxf/avid-op1a.mxf --vc3_1080i_1242 $v.FullName
+                if ($LASTEXITCODE -ne 0) { Write-Host "raw2bmx exited $LASTEXITCODE"; $failed += "raw2bmx write from the Avid essence" }
+                else {
+                  Write-Host "===== Avid: mxf2raw --info on the OP1a written back"
+                  mxf2raw --info --info-format text --log-level 1 out/mxf/avid-op1a.mxf
+                  if ($LASTEXITCODE -ne 0) { Write-Host "reading the written Avid OP1a exited $LASTEXITCODE"; $failed += "read back of out/mxf/avid-op1a.mxf" }
+                }
+              }
+            }
+          }
+          if ($failed.Count -gt 0) { Write-Host "FAILED: $($failed -join '; ')"; exit 1 }
+          Write-Host "Avid OP1a read, its essence written back as a new OP1a, and that read back"
           exit 0
 
   # On demand only (workflow_dispatch with survey=true). Never on a push: it downloads from

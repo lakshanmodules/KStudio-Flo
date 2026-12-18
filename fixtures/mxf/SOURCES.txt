@@ -9,3 +9,6 @@ freeMXF-mxf1.mxf|https://samples.ffmpeg.org/MXF/freemxf/freeMXF-mxf1.mxf|mpeg2vi
 # case. C0023S01.mxf is a partial file that begins with 8 zero bytes before the header partition
 # pack and is inconsistent after it; it is used only as the negative case, where mxf2raw must
 # refuse it. A genuine camera-originated file is still missing.
+
+# No camera-originated MXF was found in the free sample archives. Everything here is post-production
+# or tool output, and the proof rests on those files, not on a camera card.

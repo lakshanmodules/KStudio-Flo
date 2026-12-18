@@ -341,7 +341,10 @@ jobs:
                 Write-Host "===== Avid: raw2bmx -o out/mxf/avid-op1a.mxf --vc3_1080i_1242 $($v.Name)"
                 # -f 2997 is 30000/1001. Without it raw2bmx takes the VC-3 mode's default 25 fps and
                 # the round trip silently changes the clip's rate and duration.
-                raw2bmx -o out/mxf/avid-op1a.mxf --vc3_1080i_1242 -f 2997 $v.FullName
+                # -f is a global option and must come before the input option: --vc3_1080i_1242 takes
+                # the next token as its filename, so putting -f after it made "-f" the filename and
+                # "2997" an unknown input option.
+                raw2bmx -o out/mxf/avid-op1a.mxf -f 2997 --vc3_1080i_1242 $v.FullName
                 if ($LASTEXITCODE -ne 0) { Write-Host "raw2bmx exited $LASTEXITCODE"; $failed += "raw2bmx write from the Avid essence" }
                 else {
                   Write-Host "===== Avid: mxf2raw --info on the OP1a written back"

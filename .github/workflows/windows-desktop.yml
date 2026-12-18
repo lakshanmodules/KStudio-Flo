@@ -69,7 +69,7 @@ jobs:
           retention-days: 7
 
   bmx-mxf:
-    name: bmx against the two MXF camera samples
+    name: bmx against two MXF fixtures (third-party OP1a and a malformed file)
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -139,7 +139,7 @@ jobs:
           mxf2raw --version
           raw2bmx --version
 
-      - name: Read both camera samples
+      - name: Read the third-party OP1a and assert the malformed file is refused
         shell: pwsh
         run: |
           # mxf2raw and raw2bmx are built into different app directories, so both are put on PATH.
@@ -156,6 +156,8 @@ jobs:
           $failed = @()
 
           # Positive case: an MXF whose header partition key is at offset 0. mxf2raw must read it.
+          # This file is Snell & Wilcox MXF Wrap Wizard output: a third-party-written OP1a, NOT a
+          # camera-originated file. Nothing here may be reported as a camera sample.
           $pos = 'fixtures/camera/MXFa003a_cgop.mxf'
           Write-Host "===== positive case: mxf2raw --info $pos"
           mxf2raw --info --info-format text --log-level 1 $pos
@@ -169,7 +171,8 @@ jobs:
           # https://samples.ffmpeg.org/MXF/C0023S01.mxf, same bytes, same length). A conforming MXF
           # reader must refuse a file whose header partition key is not at offset 0, so this check
           # PASSES when mxf2raw refuses it with MXF_RESULT_INVALID_FILE and fails if it accepts it.
-          # This file is the negative case. It is not a camera sample that failed.
+          # This file is the negative case. It is a partial file from a public archive, not a camera
+          # sample that failed.
           $neg = 'fixtures/camera/C0023S01.mxf'
           Write-Host "===== negative case: mxf2raw must refuse $neg"
           $out = (& mxf2raw --info --info-format text --log-level 1 $neg 2>&1 | Out-String)
@@ -212,7 +215,7 @@ jobs:
           Write-Host "both cases behaved as asserted: positive sample read, negative sample refused"
 
       - name: Write an OP1a from one sample's essence and read it back
-        # Runs even if a camera sample above could not be read, so the OP1a evidence is not held
+        # Runs even if the fixtures above could not be read, so the OP1a evidence is not held
         # hostage by a fixture problem. The job still reports red from the step that failed.
         if: ${{ !cancelled() }}
         shell: pwsh

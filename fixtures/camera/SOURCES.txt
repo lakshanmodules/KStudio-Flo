@@ -1,3 +1,11 @@
 # sample provenance
 MXFa003a_cgop.mxf|https://samples.ffmpeg.org/MXF/MXFa003a_cgop.mxf|mpeg2video 720x480 29.97 + none|decodes clean
 C0023S01.mxf|https://samples.ffmpeg.org/MXF/C0023S01.mxf|mpeg4 352x288 25 + 4x pcm_alaw|decode warns slice end, partial sample
+
+# Neither file above is camera-originated, and neither may be described as a camera sample.
+# MXFa003a_cgop.mxf is Snell & Wilcox "MXF Desktop - MXF Wrap Wizard" output (company_name and
+# product_name as recorded in the file itself): a third-party-written OP1a, used as the positive
+# case. C0023S01.mxf is a partial file that begins with 8 zero bytes before the header partition
+# pack and is inconsistent after it; it is used only as the negative case, where mxf2raw must
+# refuse it. A genuine camera-originated file is still missing. The directory name "camera" is
+# historical and is not a claim about either file.
